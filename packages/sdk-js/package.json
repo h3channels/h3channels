@@ -1,0 +1,38 @@
+{
+  "name": "@h3channels/sdk",
+  "version": "0.1.0",
+  "description": "H3Channels client SDK for browser and Node.js",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format cjs,esm --dts --external ws",
+    "clean": "rm -rf dist",
+    "lint": "eslint src --ext .ts",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@h3channels/protocol": "workspace:*",
+    "@bufbuild/protobuf": "^1.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/ws": "^8.5.10",
+    "eslint": "^8.55.0",
+    "typescript": "^5.3.3",
+    "tsup": "^8.0.0",
+    "vitest": "^1.1.0",
+    "ws": "^8.16.0"
+  },
+  "peerDependencies": {
+    "ws": "^8.0.0"
+  }
+}
+

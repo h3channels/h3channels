@@ -1,0 +1,22 @@
+{
+  "name": "h3channels-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HTTP/3 (QUIC) + WebTransport realtime Pub/Sub protocol with WebSocket fallback",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "lint": "pnpm -r lint",
+    "clean": "pnpm -r clean",
+    "proto": "pnpm --filter protocol-ts proto && cd server && go generate ./..."
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "pnpm": ">=8.0.0"
+  }
+}
+

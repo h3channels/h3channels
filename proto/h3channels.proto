@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package h3channels;
+
+option go_package = "github.com/h3channels/proto/gen/go;h3channels";
+option optimize_for = SPEED;
+
+// Envelope wraps all messages with a oneof payload
+message Envelope {
+  oneof payload {
+    ClientHello client_hello = 1;
+    ServerHello server_hello = 2;
+    Subscribe subscribe = 3;
+    SubAck sub_ack = 4;
+    Unsubscribe unsubscribe = 5;
+    Publish publish = 6;
+    Data data = 7;
+    Error error = 8;
+    Ping ping = 9;
+    Pong pong = 10;
+  }
+}
+
+// ClientHello is sent by client on connection
+message ClientHello {
+  string protocol_version = 1; // e.g., "1"
+  string client_id = 2; // optional client identifier
+  string auth_token = 3; // optional auth token
+  repeated string capabilities = 4; // e.g., "datagrams", "streams"
+}
+
+// ServerHello is sent by server in response to ClientHello
+message ServerHello {
+  string session_id = 1; // unique session identifier
+  uint32 heartbeat_ms = 2; // recommended heartbeat interval
+  uint32 max_datagram_bytes = 3; // max datagram size supported
+  int64 server_time_unix_ms = 4; // server timestamp for clock sync
+}
+
+// Subscribe requests a subscription to a channel
+message Subscribe {
+  string channel = 1; // channel name (e.g., "prices:SOL/USDC")
+  SubscriptionMode mode = 2; // delivery mode
+}
+
+// SubscriptionMode determines how messages are delivered
+enum SubscriptionMode {
+  RELIABLE_STREAM = 0; // reliable ordered delivery via stream
+  DATAGRAM = 1; // unreliable fast delivery via datagram
+}
+
+// SubAck acknowledges a subscription
+message SubAck {
+  string channel = 1; // original channel name
+  uint32 channel_id = 2; // server-assigned stable channel ID
+  SubscriptionMode mode = 3; // confirmed mode
+  string stream_id = 4; // for RELIABLE_STREAM: unidirectional stream identifier
+}
+
+// Unsubscribe cancels a subscription
+message Unsubscribe {
+  uint32 channel_id = 1; // channel ID from SubAck
+}
+
+// Publish sends a message to a channel
+message Publish {
+  uint32 channel_id = 1; // channel ID (client must have subscribed first or know the ID)
+  string content_type = 2; // e.g., "application/json", "application/octet-stream"
+  bytes payload_bytes = 3; // message payload
+  SubscriptionMode prefer_mode = 4; // client hint for delivery mode
+}
+
+// Data is a message delivered to subscribers
+message Data {
+  uint32 channel_id = 1; // channel ID
+  string content_type = 2; // content type
+  bytes payload_bytes = 3; // payload
+  uint64 seq = 4; // monotonically increasing sequence number per channel
+  int64 sent_unix_ms = 5; // server timestamp when sent
+}
+
+// Error indicates an error condition
+message Error {
+  string code = 1; // error code (e.g., "UNAUTHORIZED", "INVALID", "RATE_LIMITED", "BACKPRESSURE")
+  string message = 2; // human-readable message
+}
+
+// Ping is a heartbeat message
+message Ping {
+  int64 unix_ms = 1; // client timestamp
+}
+
+// Pong is a heartbeat response
+message Pong {
+  int64 unix_ms = 1; // server timestamp (echo of ping time)
+}
+

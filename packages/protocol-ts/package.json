@@ -1,0 +1,27 @@
+{
+  "name": "@h3channels/protocol",
+  "version": "0.1.0",
+  "description": "H3Channels protocol types and utilities",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsup src/index.ts --format cjs,esm --dts",
+    "proto": "buf generate ../.. --template buf.gen.ts.yaml",
+    "clean": "rm -rf dist",
+    "lint": "eslint src --ext .ts",
+    "test": "vitest"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "^1.7.0",
+    "@types/node": "^20.10.0",
+    "eslint": "^8.55.0",
+    "typescript": "^5.3.3",
+    "tsup": "^8.0.0",
+    "vitest": "^1.1.0"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^1.7.0"
+  }
+}
+
