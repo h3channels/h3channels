@@ -61,7 +61,7 @@ export class H3ChannelsClient {
           this.startHeartbeat();
           return;
         } catch (err) {
-          console.warn('WebTransport failed, falling back to WebSocket', err);
+          // WebTransport failed, falling back to WebSocket
           if (!this.options.fallback) {
             throw err;
           }

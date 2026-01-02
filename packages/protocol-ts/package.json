@@ -5,6 +5,26 @@
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "h3channels",
+    "protocol",
+    "pubsub",
+    "realtime",
+    "typescript"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/h3channels/h3channels.git",
+    "directory": "packages/protocol-ts"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup src/index.ts --format cjs,esm --dts",
     "proto": "buf generate ../.. --template buf.gen.ts.yaml",

@@ -182,7 +182,7 @@ export class WebTransportTransport implements Transport {
           this.messageCallbacks.forEach((cb) => cb(envelope));
         }
       } catch (err) {
-        console.error('Error reading from control stream', err);
+        // Error reading from control stream
       } finally {
         reader.releaseLock();
       }

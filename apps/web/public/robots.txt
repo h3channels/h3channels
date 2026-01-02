@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://h3channels.dev/sitemap.xml
+

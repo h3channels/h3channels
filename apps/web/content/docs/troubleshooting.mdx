@@ -1,0 +1,355 @@
+---
+title: Troubleshooting
+description: Common issues and how to fix them
+lastUpdated: '2026-01-01'
+---
+
+# Troubleshooting
+
+Common issues and solutions for H3Channels.
+
+## Connection Issues
+
+### WebTransport Not Working
+
+**Symptom:** Client always falls back to WebSocket, never uses WebTransport.
+
+**Causes:**
+
+1. **UDP blocked:** Many corporate firewalls block outbound UDP
+2. **Browser support:** WebTransport is only supported in Chrome 97+, Edge 97+
+3. **TLS certificate issues:** WebTransport requires valid TLS certificates
+4. **UDP port closed:** Server firewall blocking UDP/443
+
+**Solutions:**
+
+- Check browser support: Use Chrome or Edge
+- Verify TLS certificates are valid and trusted
+- Test UDP connectivity: `nc -u localhost 443`
+- Check server logs for WebTransport handshake errors
+- The SDK automatically falls back to WebSocket, which works over TCP
+
+### Certificate Errors
+
+**Symptom:** `net::ERR_CERT_AUTHORITY_INVALID` in browser.
+
+**Solution for development:**
+
+```bash
+# Install mkcert
+brew install mkcert
+mkcert -install
+
+# Generate new certificates
+mkcert -key-file infra/certs/key.pem -cert-file infra/certs/cert.pem localhost 127.0.0.1
+```
+
+**Solution for production:**
+
+Use Let's Encrypt:
+
+```bash
+certbot certonly --standalone -d api.example.com
+```
+
+### Connection Drops
+
+**Symptom:** Client frequently disconnects and reconnects.
+
+**Causes:**
+
+1. **Network instability:** Mobile networks, VPNs
+2. **Idle timeout:** No messages sent within heartbeat interval
+3. **Server restart:** Deployment or crash
+
+**Solutions:**
+
+- Implement proper heartbeat (SDK does this automatically)
+- Monitor connection state events:
+
+```typescript
+client.on('state', (state) => {
+  if (state === 'reconnecting') {
+    console.log('Connection lost, reconnecting...');
+  }
+});
+```
+
+- Check server logs for disconnection reasons
+- Increase heartbeat interval if network is slow:
+
+```bash
+export HUB_HEARTBEAT_INTERVAL=60s
+```
+
+## Authentication Issues
+
+### Unauthorized Error
+
+**Symptom:** `UNAUTHORIZED` error when connecting or subscribing.
+
+**Causes:**
+
+1. **Invalid token:** Token expired or incorrect
+2. **JWT secret mismatch:** Server and client using different secrets
+3. **Missing token:** Client not sending auth token
+
+**Solutions:**
+
+- Verify token is being sent:
+
+```typescript
+const client = new H3ChannelsClient({
+  url: 'https://api.example.com',
+  token: 'your-token', // Make sure this is set
+});
+```
+
+- Check server logs for auth failures
+- Verify JWT secret matches:
+
+```bash
+export AUTH_JWT_SECRET=your-secret
+```
+
+- For development, use dev token:
+
+```bash
+export AUTH_DEV_TOKEN=devtoken
+```
+
+### Cannot Publish
+
+**Symptom:** Subscribe works, but publish fails with `UNAUTHORIZED`.
+
+**Cause:** Anonymous users cannot publish by default.
+
+**Solution:**
+
+Authenticate with a valid token:
+
+```typescript
+const client = new H3ChannelsClient({
+  url: 'https://api.example.com',
+  token: 'valid-auth-token',
+});
+```
+
+## Rate Limiting
+
+### Rate Limited Error
+
+**Symptom:** `RATE_LIMITED` error when publishing.
+
+**Cause:** Exceeding the publish rate limit (default 10/sec).
+
+**Solutions:**
+
+- Reduce publish rate in client code
+- Increase rate limit on server:
+
+```bash
+export RATE_LIMIT_PUBLISH_PER_SECOND=100.0
+export RATE_LIMIT_BURST=200
+```
+
+- Implement exponential backoff in client:
+
+```typescript
+async function publishWithBackoff(channel, data, attempts = 0) {
+  try {
+    await client.publish(channel, data);
+  } catch (err) {
+    if (err.code === 'RATE_LIMITED' && attempts < 5) {
+      const delay = Math.pow(2, attempts) * 1000;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      return publishWithBackoff(channel, data, attempts + 1);
+    }
+    throw err;
+  }
+}
+```
+
+## Performance Issues
+
+### Backpressure Disconnects
+
+**Symptom:** Clients disconnected with `BACKPRESSURE` error.
+
+**Cause:** Reliable stream queue is full (default 1000 messages).
+
+**Solutions:**
+
+- Increase queue size:
+
+```bash
+export HUB_MAX_STREAM_QUEUE_SIZE=5000
+```
+
+- Reduce publish rate
+- Check if subscriber is consuming messages fast enough
+- Use datagram mode for high-frequency updates that don't need reliability
+
+### High Latency
+
+**Symptom:** Messages take longer than expected to arrive.
+
+**Causes:**
+
+1. **Network latency:** Geographic distance, slow network
+2. **Server overload:** Too many connections or messages
+3. **Datagram mode not used:** Reliable streams have more overhead
+
+**Solutions:**
+
+- Use datagram mode for time-sensitive data:
+
+```typescript
+const sub = await client.subscribe('prices:BTC/USD', {
+  mode: SubscriptionMode.DATAGRAM,
+});
+```
+
+- Check server metrics for overload:
+
+```bash
+curl http://localhost:8080/metrics | grep h3channels
+```
+
+- Scale horizontally with Redis:
+
+```bash
+export PUBSUB_ADAPTER=redis
+```
+
+### Memory Usage
+
+**Symptom:** Server memory usage grows over time.
+
+**Causes:**
+
+1. **Memory leak:** (report as bug)
+2. **Too many channels:** Each channel consumes memory
+3. **Large messages:** Queued messages using memory
+
+**Solutions:**
+
+- Monitor metrics: `h3channels_subscriptions`, `h3channels_connections_total`
+- Limit max queue size to prevent unbounded growth
+- Restart server periodically (graceful shutdown handles this)
+- Check for abandoned subscriptions (clients that never unsubscribe)
+
+## Redis Issues
+
+### Cannot Connect to Redis
+
+**Symptom:** Server fails to start with Redis connection error.
+
+**Cause:** Redis not running or wrong address.
+
+**Solutions:**
+
+- Verify Redis is running:
+
+```bash
+docker-compose -f infra/docker-compose.yml ps redis
+```
+
+- Test connection:
+
+```bash
+redis-cli -h localhost -p 6379 ping
+```
+
+- Check Redis address matches:
+
+```bash
+export PUBSUB_REDIS_ADDR=localhost:6379
+```
+
+- For Docker, use service name:
+
+```bash
+export PUBSUB_REDIS_ADDR=redis:6379
+```
+
+### Messages Not Received Across Instances
+
+**Symptom:** Publish from instance A doesn't reach subscriber on instance B.
+
+**Cause:** Not using Redis adapter.
+
+**Solution:**
+
+Enable Redis adapter:
+
+```bash
+export PUBSUB_ADAPTER=redis
+export PUBSUB_REDIS_ADDR=redis:6379
+```
+
+## Debugging
+
+### Enable Verbose Logging
+
+```bash
+export DEV=true
+```
+
+### Check Server Health
+
+```bash
+# Liveness
+curl http://localhost:8080/healthz
+
+# Readiness (includes Redis check)
+curl http://localhost:8080/readyz
+```
+
+### View Metrics
+
+```bash
+curl http://localhost:8080/metrics
+```
+
+Key metrics to check:
+
+- `h3channels_connections_total`: Number of connections
+- `h3channels_auth_failures_total`: Authentication failures
+- `h3channels_rate_limited_total`: Rate-limited requests
+- `h3channels_datagram_drops_total`: Dropped datagrams
+- `h3channels_backpressure_disconnects_total`: Backpressure events
+
+### Client-Side Debugging
+
+Enable console logging in SDK (browser):
+
+```typescript
+client.on('state', (state) => {
+  console.log('[H3Channels] State:', state);
+});
+
+const sub = await client.subscribe('channel', { mode: SubscriptionMode.DATAGRAM });
+sub.onMessage((msg) => {
+  console.log('[H3Channels] Message:', msg);
+});
+```
+
+## Getting Help
+
+If you're still stuck:
+
+1. Check [GitHub Discussions](https://github.com/h3channels/h3channels/discussions)
+2. Search [GitHub Issues](https://github.com/h3channels/h3channels/issues)
+3. Open a new issue with:
+   - Server logs
+   - Client code snippet
+   - Browser/Node.js version
+   - Steps to reproduce
+
+## Next Steps
+
+- [Protocol](/docs/protocol): Understand how H3Channels works
+- [Server Configuration](/docs/server): Optimize server settings
+- [Security](/docs/security): Secure your deployment
+

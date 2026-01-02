@@ -1,0 +1,191 @@
+---
+title: Protocol
+description: Understanding the H3Channels protocol
+lastUpdated: '2026-01-01'
+---
+
+# Protocol
+
+H3Channels uses Protocol Buffers for message serialization and supports two transport modes: WebTransport and WebSocket.
+
+## Message Types
+
+All messages are wrapped in an `Envelope` with a `oneof` payload:
+
+```protobuf
+message Envelope {
+  oneof payload {
+    ClientHello client_hello = 1;
+    ServerHello server_hello = 2;
+    Subscribe subscribe = 3;
+    SubAck sub_ack = 4;
+    Unsubscribe unsubscribe = 5;
+    Publish publish = 6;
+    Data data = 7;
+    Error error = 8;
+    Ping ping = 9;
+    Pong pong = 10;
+  }
+}
+```
+
+## Connection Flow
+
+### 1. Handshake
+
+Client opens a connection and sends `ClientHello`:
+
+```protobuf
+message ClientHello {
+  string protocol_version = 1;  // "1"
+  string client_id = 2;          // optional
+  string auth_token = 3;         // from query param
+  repeated string capabilities = 4; // ["datagrams", "streams"]
+}
+```
+
+Server responds with `ServerHello`:
+
+```protobuf
+message ServerHello {
+  string session_id = 1;
+  uint32 heartbeat_ms = 2;       // recommended heartbeat interval
+  uint32 max_datagram_bytes = 3; // QUIC datagram size limit
+  int64 server_time_unix_ms = 4; // for clock sync
+}
+```
+
+### 2. Subscription
+
+Client sends `Subscribe`:
+
+```protobuf
+message Subscribe {
+  string channel = 1;               // e.g., "prices:SOL/USDC"
+  SubscriptionMode mode = 2;        // RELIABLE_STREAM or DATAGRAM
+}
+```
+
+Server responds with `SubAck`:
+
+```protobuf
+message SubAck {
+  string channel = 1;
+  uint32 channel_id = 2;    // stable hash (xxhash32)
+  SubscriptionMode mode = 3;
+  string stream_id = 4;     // for RELIABLE_STREAM
+}
+```
+
+### 3. Publishing
+
+Client sends `Publish`:
+
+```protobuf
+message Publish {
+  uint32 channel_id = 1;
+  string content_type = 2;     // "application/json" by default
+  bytes payload_bytes = 3;
+  SubscriptionMode prefer_mode = 4; // hint for fanout
+}
+```
+
+### 4. Message Delivery
+
+Server sends `Data` to subscribers:
+
+```protobuf
+message Data {
+  uint32 channel_id = 1;
+  string content_type = 2;
+  bytes payload_bytes = 3;
+  uint64 seq = 4;              // monotonically increasing
+  int64 sent_unix_ms = 5;      // server timestamp
+}
+```
+
+## Delivery Modes
+
+### Reliable Stream
+
+- Messages delivered via a dedicated QUIC unidirectional stream
+- Guaranteed ordered delivery
+- Bounded queue with backpressure: if queue fills, subscriber disconnects
+- Used for critical messages: chat, notifications, state updates
+
+### Datagram
+
+- Messages delivered as QUIC datagrams (or via WebSocket in fallback)
+- Fast, unreliable delivery
+- Client tracks sequence numbers and drops stale messages
+- Used for high-frequency updates: price ticks, telemetry, sensor data
+
+## Framing
+
+### WebTransport
+
+**Control stream (bidirectional):**
+- Length-prefixed protobuf messages
+- Format: `uvarint(length) + protobuf_bytes`
+
+**Data streams (unidirectional):**
+- Same framing for reliable messages
+
+**Datagrams:**
+- Raw protobuf bytes (no length prefix)
+- Single `Envelope` per datagram
+
+### WebSocket
+
+- Binary frames only
+- Length-prefixed protobuf messages: `uvarint(length) + protobuf_bytes`
+- Datagram mode degrades to reliable delivery (still uses seq numbers)
+
+## Channel IDs
+
+Channels are identified by strings (e.g., `"prices:SOL/USDC"`). The server assigns a stable 32-bit channel ID using xxhash32. This ID is used in all subsequent messages for efficient routing.
+
+## Sequence Numbers
+
+Every `Data` message includes a monotonically increasing sequence number per channel. Clients use this to:
+
+- Detect dropped datagrams
+- Drop stale updates (if `seq <= last_seen_seq`)
+- Measure message latency (compare sent_unix_ms to client time)
+
+## Error Handling
+
+Server sends `Error` messages for:
+
+- `UNAUTHORIZED`: Authentication failed or no permission
+- `INVALID`: Malformed message or invalid channel
+- `RATE_LIMITED`: Publish rate limit exceeded
+- `BACKPRESSURE`: Reliable stream queue full (subscriber disconnected)
+
+```protobuf
+message Error {
+  string code = 1;
+  string message = 2;
+}
+```
+
+## Heartbeat
+
+Client sends `Ping`, server responds with `Pong`. Recommended interval is provided in `ServerHello.heartbeat_ms`.
+
+```protobuf
+message Ping {
+  int64 unix_ms = 1;  // client timestamp
+}
+
+message Pong {
+  int64 unix_ms = 1;  // server timestamp (echo)
+}
+```
+
+## Next Steps
+
+- [Server Configuration](/docs/server): Deploy and configure the server
+- [SDK Reference](/docs/sdk-js): Use the JavaScript SDK
+- [Security](/docs/security): Authentication and authorization
+

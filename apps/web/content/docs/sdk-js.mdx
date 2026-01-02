@@ -1,0 +1,276 @@
+---
+title: JavaScript SDK
+description: Client SDK API reference for browser and Node.js
+lastUpdated: '2026-01-01'
+---
+
+# JavaScript SDK
+
+The H3Channels JavaScript SDK works in browsers and Node.js with automatic transport selection.
+
+## Installation
+
+```bash
+pnpm add @h3channels/sdk
+# or
+npm install @h3channels/sdk
+```
+
+## Basic Usage
+
+```typescript
+import { H3ChannelsClient, SubscriptionMode } from '@h3channels/sdk';
+
+const client = new H3ChannelsClient({
+  url: 'https://api.example.com',
+  token: 'your-auth-token',
+  fallback: true,
+});
+
+await client.connect();
+```
+
+## API Reference
+
+### `H3ChannelsClient`
+
+#### Constructor Options
+
+```typescript
+interface H3ChannelsOptions {
+  url: string;              // Server URL
+  token?: string;           // Auth token
+  prefer?: 'webtransport' | 'websocket'; // Preferred transport
+  fallback?: boolean;       // Enable WebSocket fallback (default: true)
+  clientId?: string;        // Optional client identifier
+}
+```
+
+#### Methods
+
+**`connect(): Promise<void>`**
+
+Establishes connection to the server. Automatically tries WebTransport first, then falls back to WebSocket if enabled.
+
+**`disconnect(): Promise<void>`**
+
+Closes the connection and cleans up resources.
+
+**`subscribe(channel, options): Promise<Subscription>`**
+
+Subscribes to a channel.
+
+```typescript
+const sub = await client.subscribe('prices:SOL/USDC', {
+  mode: SubscriptionMode.DATAGRAM, // or RELIABLE_STREAM
+});
+```
+
+**`publish(channel, data, options): Promise<void>`**
+
+Publishes a message to a channel.
+
+```typescript
+await client.publish('chat:room:1', {
+  text: 'Hello world',
+  user: 'alice',
+}, {
+  mode: SubscriptionMode.RELIABLE_STREAM,
+  contentType: 'application/json', // default
+});
+```
+
+**`on(event, callback): void`**
+
+Registers an event listener.
+
+```typescript
+client.on('state', (state) => {
+  console.log('Connection state:', state);
+});
+```
+
+#### Events
+
+- `state`: Connection state changed
+  - `'connecting'`: Establishing connection
+  - `'connected'`: Connected via WebTransport
+  - `'fallback'`: Connected via WebSocket fallback
+  - `'reconnecting'`: Reconnecting after disconnect
+  - `'disconnected'`: Disconnected
+
+### `Subscription`
+
+#### Methods
+
+**`onMessage(callback): void`**
+
+Registers a message handler.
+
+```typescript
+sub.onMessage((msg) => {
+  console.log('Received:', msg);
+});
+```
+
+**`unsubscribe(): Promise<void>`**
+
+Unsubscribes from the channel.
+
+```typescript
+await sub.unsubscribe();
+```
+
+#### Message Format
+
+```typescript
+interface Message {
+  channelId: number;
+  contentType: string;
+  data: any;              // Parsed JSON or Uint8Array
+  seq: number;            // Sequence number
+  sentUnixMs: number;     // Server timestamp
+}
+```
+
+### `SubscriptionMode`
+
+```typescript
+enum SubscriptionMode {
+  RELIABLE_STREAM = 0,  // Guaranteed ordered delivery
+  DATAGRAM = 1,         // Fast unreliable delivery
+}
+```
+
+## Examples
+
+### Price Feed (Datagram)
+
+```typescript
+const pricesSub = await client.subscribe('prices:BTC/USD', {
+  mode: SubscriptionMode.DATAGRAM,
+});
+
+pricesSub.onMessage((msg) => {
+  console.log(`BTC: $${msg.data.price}`);
+  // Client automatically drops stale updates
+});
+```
+
+### Chat (Reliable Stream)
+
+```typescript
+const chatSub = await client.subscribe('chat:room:general', {
+  mode: SubscriptionMode.RELIABLE_STREAM,
+});
+
+chatSub.onMessage((msg) => {
+  console.log(`${msg.data.user}: ${msg.data.text}`);
+});
+
+await client.publish('chat:room:general', {
+  user: 'alice',
+  text: 'Hello!',
+});
+```
+
+### Telemetry (Datagram with Freshness)
+
+```typescript
+const telemetrySub = await client.subscribe('telemetry:cpu', {
+  mode: SubscriptionMode.DATAGRAM,
+});
+
+let lastSeq = 0;
+
+telemetrySub.onMessage((msg) => {
+  if (msg.seq <= lastSeq) {
+    console.log('Stale message, dropping');
+    return;
+  }
+  lastSeq = msg.seq;
+  console.log(`CPU: ${msg.data.usage}%`);
+});
+```
+
+### Connection State Monitoring
+
+```typescript
+client.on('state', (state) => {
+  switch (state) {
+    case 'connecting':
+      console.log('Connecting...');
+      break;
+    case 'connected':
+      console.log('Connected via WebTransport!');
+      break;
+    case 'fallback':
+      console.log('Fell back to WebSocket');
+      break;
+    case 'reconnecting':
+      console.log('Connection lost, reconnecting...');
+      break;
+    case 'disconnected':
+      console.log('Disconnected');
+      break;
+  }
+});
+```
+
+### Auto-Reconnect
+
+The SDK automatically reconnects with exponential backoff. It resubscribes to all channels after reconnection.
+
+```typescript
+const client = new H3ChannelsClient({
+  url: 'https://api.example.com',
+  token: 'token',
+});
+
+await client.connect();
+
+// Subscribe to channels
+const sub1 = await client.subscribe('channel1', { mode: SubscriptionMode.RELIABLE_STREAM });
+const sub2 = await client.subscribe('channel2', { mode: SubscriptionMode.DATAGRAM });
+
+// If connection drops, SDK automatically:
+// 1. Detects disconnect
+// 2. Waits with exponential backoff
+// 3. Reconnects
+// 4. Resubscribes to channel1 and channel2
+```
+
+## Node.js Usage
+
+In Node.js, WebTransport is not available, so the SDK uses WebSocket automatically:
+
+```typescript
+import { H3ChannelsClient } from '@h3channels/sdk';
+
+const client = new H3ChannelsClient({
+  url: 'wss://api.example.com',  // Use wss:// protocol
+  token: 'token',
+  prefer: 'websocket',            // Explicit WebSocket
+});
+
+await client.connect();
+
+// Same API as browser
+const sub = await client.subscribe('channel', {
+  mode: SubscriptionMode.RELIABLE_STREAM,
+});
+```
+
+## TypeScript Support
+
+The SDK is fully typed:
+
+```typescript
+import type { H3ChannelsOptions, Subscription, Message } from '@h3channels/sdk';
+```
+
+## Next Steps
+
+- [Protocol](/docs/protocol): Understand the underlying protocol
+- [Troubleshooting](/docs/troubleshooting): Debug common issues
+

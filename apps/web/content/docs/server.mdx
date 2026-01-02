@@ -1,0 +1,225 @@
+---
+title: Server Configuration
+description: Deploy and configure the H3Channels server
+lastUpdated: '2026-01-01'
+---
+
+# Server Configuration
+
+The H3Channels server is a single Go binary with configuration via environment variables.
+
+## Environment Variables
+
+### Server
+
+- `ADDR`: Server address (default: `:8443`)
+- `METRICS_ADDR`: Metrics endpoint address (default: `:8080`)
+- `DEV`: Development mode with verbose logging (default: `true`)
+
+### TLS
+
+WebTransport requires TLS:
+
+- `TLS_ENABLED`: Enable TLS (default: `true`)
+- `TLS_CERT_FILE`: Path to TLS certificate
+- `TLS_KEY_FILE`: Path to TLS private key
+
+For production, use certificates from Let's Encrypt. For local development, use mkcert.
+
+### Authentication
+
+- `AUTH_DEV_TOKEN`: Simple dev token (default: `devtoken`)
+- `AUTH_JWT_ENABLED`: Enable JWT authentication (default: `false`)
+- `AUTH_JWT_SECRET`: JWT signing secret (HS256)
+- `AUTH_ALLOW_PUBLIC`: Allow unauthenticated subscribe to public channels (default: `true`)
+
+### Pub/Sub
+
+- `PUBSUB_ADAPTER`: Backend adapter - `memory` or `redis` (default: `memory`)
+- `PUBSUB_REDIS_ADDR`: Redis address (default: `localhost:6379`)
+- `PUBSUB_REDIS_PASSWORD`: Redis password
+- `PUBSUB_REDIS_DB`: Redis database number (default: `0`)
+
+### Rate Limiting
+
+- `RATE_LIMIT_PUBLISH_PER_SECOND`: Publish rate limit (default: `10.0`)
+- `RATE_LIMIT_BURST`: Rate limit burst size (default: `20`)
+
+### Hub
+
+- `HUB_MAX_STREAM_QUEUE_SIZE`: Max queue size for reliable streams (default: `1000`)
+- `HUB_DATAGRAM_DROP_LIMIT`: Drop limit for datagrams (default: `10000`)
+- `HUB_HEARTBEAT_INTERVAL`: Heartbeat interval (default: `30s`)
+
+## Deployment
+
+### Docker
+
+Build the server image:
+
+```bash
+docker build -t h3channels:latest server/
+```
+
+Run with Docker:
+
+```bash
+docker run -p 8443:8443 -p 8080:8080 \
+  -e TLS_CERT_FILE=/certs/cert.pem \
+  -e TLS_KEY_FILE=/certs/key.pem \
+  -e PUBSUB_ADAPTER=redis \
+  -e PUBSUB_REDIS_ADDR=redis:6379 \
+  -v /path/to/certs:/certs:ro \
+  h3channels:latest
+```
+
+### Docker Compose
+
+Use the provided docker-compose.yml:
+
+```bash
+docker-compose -f infra/docker-compose.yml up -d
+```
+
+This starts Redis, Prometheus, Grafana, and the H3Channels server.
+
+### Systemd
+
+Create `/etc/systemd/system/h3channelsd.service`:
+
+```ini
+[Unit]
+Description=H3Channels Server
+After=network.target
+
+[Service]
+Type=simple
+User=h3channels
+EnvironmentFile=/etc/h3channels/env
+ExecStart=/usr/local/bin/h3channelsd
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Create `/etc/h3channels/env` with your configuration.
+
+### Kubernetes
+
+Example deployment:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: h3channels
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: h3channels
+  template:
+    metadata:
+      labels:
+        app: h3channels
+    spec:
+      containers:
+      - name: h3channels
+        image: h3channels:latest
+        ports:
+        - containerPort: 8443
+          protocol: UDP
+          name: webtransport
+        - containerPort: 8443
+          protocol: TCP
+          name: websocket
+        - containerPort: 8080
+          name: metrics
+        env:
+        - name: PUBSUB_ADAPTER
+          value: redis
+        - name: PUBSUB_REDIS_ADDR
+          value: redis:6379
+        volumeMounts:
+        - name: tls
+          mountPath: /certs
+          readOnly: true
+      volumes:
+      - name: tls
+        secret:
+          secretName: h3channels-tls
+```
+
+## UDP and Firewalls
+
+WebTransport runs over UDP port 443 (or your configured port). Some networks block UDP:
+
+- Corporate firewalls often block outbound UDP
+- Some cloud providers require explicit UDP firewall rules
+- Mobile networks may have UDP restrictions
+
+The SDK automatically detects WebTransport failures and falls back to WebSocket over TCP.
+
+## Monitoring
+
+### Health Endpoints
+
+- `/healthz`: Liveness probe (always returns 200 if server is running)
+- `/readyz`: Readiness probe (checks Redis connectivity if enabled)
+
+### Metrics
+
+Prometheus metrics at `/metrics`:
+
+- `h3channels_connections_total`: Active connections
+- `h3channels_webtransport_sessions`: WebTransport sessions
+- `h3channels_websocket_sessions`: WebSocket sessions
+- `h3channels_subscriptions`: Active subscriptions
+- `h3channels_publishes_total`: Total publishes
+- `h3channels_datagrams_sent_total`: Datagrams sent
+- `h3channels_stream_messages_sent_total`: Reliable messages sent
+- `h3channels_datagram_drops_total`: Dropped datagrams
+- `h3channels_auth_failures_total`: Authentication failures
+- `h3channels_rate_limited_total`: Rate-limited requests
+- `h3channels_backpressure_disconnects_total`: Backpressure disconnects
+
+### Grafana Dashboard
+
+Import the provided Grafana dashboard from `infra/grafana/provisioning/` or create your own using the metrics above.
+
+## Scaling
+
+### Single Instance
+
+Use the in-memory pub/sub adapter for single-instance deployments:
+
+```bash
+export PUBSUB_ADAPTER=memory
+```
+
+### Multi-Instance
+
+Use Redis for horizontal scaling:
+
+```bash
+export PUBSUB_ADAPTER=redis
+export PUBSUB_REDIS_ADDR=redis-cluster:6379
+```
+
+All instances will share subscriptions via Redis Pub/Sub. Clients can connect to any instance.
+
+### Load Balancing
+
+Use a load balancer that supports:
+- HTTP/3 (for WebTransport)
+- WebSocket (for fallback)
+- UDP forwarding (for QUIC)
+
+Examples: Caddy, nginx 1.25+, Envoy, Cloudflare.
+
+## Next Steps
+
+- [Security](/docs/security): Configure authentication and authorization
+- [Troubleshooting](/docs/troubleshooting): Debug common issues
+

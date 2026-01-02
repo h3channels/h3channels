@@ -1,0 +1,223 @@
+---
+title: Security
+description: Authentication, authorization, and security best practices
+lastUpdated: '2026-01-01'
+---
+
+# Security
+
+H3Channels includes several security features to protect your data and infrastructure.
+
+## Transport Security
+
+### TLS Required
+
+WebTransport requires TLS 1.3. All connections are encrypted end-to-end.
+
+For development:
+```bash
+mkcert -key-file key.pem -cert-file cert.pem localhost
+```
+
+For production:
+```bash
+# Use Let's Encrypt
+certbot certonly --standalone -d api.example.com
+```
+
+### UDP Port 443
+
+QUIC (WebTransport) runs over UDP port 443. Ensure your firewall allows UDP traffic:
+
+```bash
+# Linux iptables example
+iptables -A INPUT -p udp --dport 443 -j ACCEPT
+```
+
+## Authentication
+
+### Token-Based Auth
+
+Clients authenticate with a token in the connection query string:
+
+```typescript
+const client = new H3ChannelsClient({
+  url: 'https://api.example.com',
+  token: 'your-auth-token',
+});
+```
+
+The server extracts the token from `/wt?token=...` or `/ws?token=...`.
+
+### Dev Token
+
+For development, use a simple shared secret:
+
+```bash
+export AUTH_DEV_TOKEN=devtoken
+```
+
+Clients use this token to authenticate. **Never use dev tokens in production.**
+
+### JWT Authentication
+
+For production, enable JWT:
+
+```bash
+export AUTH_JWT_ENABLED=true
+export AUTH_JWT_SECRET=your-strong-secret
+```
+
+Generate JWTs with the `sub` or `user_id` claim:
+
+```typescript
+import jwt from 'jsonwebtoken';
+
+const token = jwt.sign(
+  { sub: 'user-123', exp: Math.floor(Date.now() / 1000) + 3600 },
+  'your-strong-secret'
+);
+```
+
+The server validates the signature and extracts the user ID.
+
+### Anonymous Access
+
+Allow unauthenticated clients to subscribe to public channels:
+
+```bash
+export AUTH_ALLOW_PUBLIC=true  # default
+```
+
+Anonymous clients:
+- Can subscribe to channels prefixed with `public:`
+- Cannot publish to any channel
+
+Disable in production if all channels require authentication.
+
+## Authorization
+
+### Channel Permissions
+
+The `AuthProvider` checks permissions for subscribe and publish operations:
+
+```go
+// Subscribe check
+func (p *Provider) AllowSubscribe(ctx context.Context, user *User, channel string) bool {
+  // Public channels
+  if strings.HasPrefix(channel, "public:") {
+    return true
+  }
+  
+  // Authenticated users
+  if user != nil && user.ID != "anonymous" {
+    return true
+  }
+  
+  return false
+}
+
+// Publish check
+func (p *Provider) AllowPublish(ctx context.Context, user *User, channelID uint32, channel string) bool {
+  // Anonymous cannot publish
+  if user == nil || user.ID == "anonymous" {
+    return false
+  }
+  
+  return true
+}
+```
+
+### Custom Authorization
+
+Extend the `AuthProvider` interface to implement custom logic:
+
+```go
+type CustomAuthProvider struct {
+  *auth.Provider
+  db *Database
+}
+
+func (p *CustomAuthProvider) AllowSubscribe(ctx context.Context, user *auth.User, channel string) bool {
+  // Check database for user permissions
+  return p.db.CanSubscribe(user.ID, channel)
+}
+```
+
+## Rate Limiting
+
+### Per-Connection Limits
+
+Each connection has a token bucket rate limiter:
+
+```bash
+export RATE_LIMIT_PUBLISH_PER_SECOND=10.0
+export RATE_LIMIT_BURST=20
+```
+
+Clients exceeding limits receive a `RATE_LIMITED` error:
+
+```typescript
+try {
+  await client.publish('channel', data);
+} catch (err) {
+  if (err.code === 'RATE_LIMITED') {
+    console.log('Rate limit exceeded, backing off...');
+  }
+}
+```
+
+### Backpressure
+
+For reliable streams, if a subscriber's queue fills up (default 1000 messages), they're disconnected with a `BACKPRESSURE` error. This prevents slow consumers from affecting others.
+
+```bash
+export HUB_MAX_STREAM_QUEUE_SIZE=1000
+```
+
+## Origin Checks
+
+### WebSocket CORS
+
+The WebSocket upgrader checks the `Origin` header. Default implementation allows all origins for development:
+
+```go
+var upgrader = websocket.Upgrader{
+  CheckOrigin: func(r *http.Request) bool {
+    // Production: check r.Header.Get("Origin")
+    return true
+  },
+}
+```
+
+For production, restrict origins:
+
+```go
+CheckOrigin: func(r *http.Request) bool {
+  origin := r.Header.Get("Origin")
+  return origin == "https://yourapp.com"
+}
+```
+
+## Best Practices
+
+1. **Use TLS certificates from a trusted CA** (Let's Encrypt) in production
+2. **Set strong JWT secrets** (at least 32 random bytes) and rotate regularly
+3. **Disable `AUTH_ALLOW_PUBLIC`** if all channels require authentication
+4. **Configure WebSocket origin checks** to match your domain
+5. **Monitor rate limit metrics** to detect abuse
+6. **Keep the server updated** with the latest security patches
+7. **Use environment variables** for secrets, never commit them to git
+8. **Implement proper channel naming conventions** (e.g., `org:project:channel`)
+9. **Log authentication failures** and set up alerts for suspicious activity
+10. **Use mTLS** for enhanced security between microservices (planned feature)
+
+## Reporting Vulnerabilities
+
+If you discover a security vulnerability, email **security@h3channels.dev**. Do not open a public issue. We'll respond within 48 hours.
+
+## Next Steps
+
+- [Server Configuration](/docs/server): Deploy with proper security settings
+- [Troubleshooting](/docs/troubleshooting): Debug authentication issues
+
